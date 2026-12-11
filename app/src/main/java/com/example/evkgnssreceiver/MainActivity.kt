@@ -1,5 +1,6 @@
 package com.example.evkgnssreceiver
 
+import android.Manifest
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -20,6 +21,7 @@ import android.util.Log
 import android.view.View
 import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -44,6 +46,8 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 class MainActivity : AppCompatActivity() {
+
+    private lateinit var speedTestPanel: SpeedTestPanel
 
     // --------------------------------------------------
     // 0. 畫面狀態
@@ -82,6 +86,13 @@ class MainActivity : AppCompatActivity() {
         getSystemService(Context.SENSOR_SERVICE) as SensorManager
     }
     private var velocityFusion: AndroidVelocityFusion? = null
+    private val cellularMonitor by lazy { CellularSignalMonitor(this) }
+    private var cellularPermissionRequested = false
+    private val cellularPermission = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        if (activityStarted && reading) cellularMonitor.start()
+    }
 
     @Volatile
     private var latestAcceleration: ImuSample? = null
@@ -370,6 +381,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         activityStarted = true
+        if (reading) startCellularMonitoring()
         updateMotionTicker()
     }
 
@@ -381,6 +393,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         activityStarted = false
+        speedTestPanel.stop()
+        cellularMonitor.stop()
         updateMotionTicker()
         sensorManager.unregisterListener(imuListener)
         latestAcceleration = null
@@ -411,6 +425,7 @@ class MainActivity : AppCompatActivity() {
 
         root = findViewById(R.id.root)
         applySystemBarInsets(root)
+        speedTestPanel = SpeedTestPanel(this)
 
         rtkCard = findViewById(R.id.rtkCard)
         rtkHeadline = findViewById(R.id.rtkHeadline)
@@ -882,6 +897,22 @@ class MainActivity : AppCompatActivity() {
             connection.close()
 
             setUsbStatus("未連接", "EVK USB 連線失敗：${e.message}", Level.BAD)
+            return
+        }
+
+        if (activityStarted) startCellularMonitoring()
+    }
+
+    private fun startCellularMonitoring() {
+        if (!cellularMonitor.isSupported()) return
+        if (cellularMonitor.hasPermission()) {
+            cellularMonitor.start()
+        } else if (!cellularPermissionRequested) {
+            cellularPermissionRequested = true
+            cellularPermission.launch(arrayOf(
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ))
         }
     }
 
@@ -934,6 +965,7 @@ class MainActivity : AppCompatActivity() {
                         updateMeasuredRate(json.optLong("gps_itow_ms", -1))
                         navPvtCount = parser.validPacketCount
                         json.put("ntrip", ntripJson())
+                        json.put("cellular", cellularMonitor.jsonAt(arrivalNs / 1_000_000))
 
                         // 保留最新一筆 JSON 供畫面顯示
                         latestJson = json.toString(2)
@@ -965,6 +997,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (velocityFusion === fusion) {
                         reading = false
+                        cellularMonitor.stop()
                         serialPort = null
                         readThread = null
                         velocityFusion = null
@@ -1363,6 +1396,7 @@ class MainActivity : AppCompatActivity() {
         disconnectNtrip("EVK USB 已中斷，NTRIP 自動停止以節省額度")
 
         reading = false
+        cellularMonitor.stop()
         velocityFusion = null
 
         readThread?.interrupt()

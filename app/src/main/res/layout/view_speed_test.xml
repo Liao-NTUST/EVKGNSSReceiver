@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/speedTestToggle"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="start|center_vertical"
+        android:text="▸ 網路測速（UDP）" />
+
+    <LinearLayout
+        android:id="@+id/speedTestContent"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="8dp"
+        android:visibility="gone">
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="測試伺服器 IP／主機名稱">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/speedHost"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textUri"
+                android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="連接埠（TCP／UDP）">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/speedPort"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="number"
+                android:maxLines="1"
+                android:text="5202" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="伺服器配對碼">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/speedKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textPassword"
+                android:maxLines="1"
+                android:saveEnabled="false" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="目標速率（Mbps）">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/speedRate"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="numberDecimal"
+                android:maxLines="1"
+                android:text="5" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="測試時間（秒）">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/speedSeconds"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="number"
+                android:maxLines="1"
+                android:text="10" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <RadioGroup
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checkedButton="@+id/speedUpload"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@id/speedUpload"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="上傳" />
+
+            <RadioButton
+                android:id="@+id/speedDownload"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="下載" />
+        </RadioGroup>
+
+        <RadioGroup
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checkedButton="@+id/speedCellular"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@id/speedCellular"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="行動網路" />
+
+            <RadioButton
+                android:id="@+id/speedDefaultNetwork"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="系統預設" />
+        </RadioGroup>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/speedStartStop"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="開始測試" />
+
+        <TextView
+            android:id="@+id/speedResult"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite"
+            android:text="就緒"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textIsSelectable="true" />
+    </LinearLayout>
+</LinearLayout>

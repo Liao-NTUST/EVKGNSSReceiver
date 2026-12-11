@@ -45,12 +45,44 @@ python -m pip install "paho-mqtt>=2"
 python tools/mqtt_gnss_logger.py
 ```
 
-App 發布至 `gnss/evk01/position`。每筆 JSON 包含 EVK 的 GNSS 定位資料，以及 `imu`、`fusion` 和 `ntrip` 欄位。執行記錄工具時，可選擇是否略過無效定位。
+App 發布至 `gnss/evk01/position`。每筆 JSON 包含 EVK 的 GNSS 定位資料，以及 `imu`、`fusion`、`ntrip` 和 `cellular` 欄位。執行記錄工具時，可選擇是否略過無效定位。
 
 | 輸出檔 | 內容 |
 | --- | --- |
 | `tools/gnss_data/gnss_positions.jsonl` | 逐筆附加保留的訊息，每行一筆 JSON。 |
 | `tools/gnss_data/latest_position.json` | 最近一筆寫入的訊息。 |
+
+### 行動網路訊號熱圖資料
+
+首次連接 EVK 時，支援行動網路的手機會提示授予**精確位置**權限。Android 需要此權限才能提供基地台小區資訊。App 在首頁可見且 EVK 已連接時收集手機的訊號，經緯度仍來自 EVK。
+
+每筆 GNSS JSON 的 `cellular` 陣列可同時包含 LTE 與 NR 服務小區。手機未回報的欄位為 `null`。若未授權、沒有可用小區或資料已超過 5 秒，陣列可能是 `[]`。
+
+| 欄位 | 用途 |
+| --- | --- |
+| `rat`、`serving` | `LTE` 或 `NR`，以及 `primary`、`secondary` 或 `registered`。 |
+| `pci`、`cell_id`、`channel_number` | 實體小區識別碼、小區 ID 和頻道編號（LTE 的 EARFCN 或 NR 的 NR-ARFCN）。 |
+| LTE 指標 | `rsrp_dbm`、`rsrq_db`、`rssi_dbm`、`rssnr_db`。 |
+| 5G NR 指標 | `ss_rsrp_dbm`、`ss_rsrq_db`、`ss_sinr_db`。 |
+| `elapsed_realtime_ms`、`age_ms` | 數據機回報的時間（手機開機後毫秒），以及回報距離 App 收到 GNSS 封包的時間差（毫秒）。 |
+
+在 PC 讀取 `gnss_positions.jsonl` 時，取有有效 `latitude_deg`、`longitude_deg` 的列，再依 `rat` 選用同一個訊號指標。GNSS 更新可能比數據機快。同一次記錄中，同一小區、相同 `elapsed_realtime_ms` 的多筆資料可以保留 `age_ms` 最小的一筆，避免同一個訊號讀值被重複計入熱圖。手機型號、數據機及連線模式會影響回報欄位與頻率。
+
+## 網路測速（UDP）
+
+在自有 PC 或伺服器上啟動測試端點。需要 Python 3.8 以上，使用標準函式庫。
+
+```powershell
+python tools/udp_speed_test_server.py --bind 192.168.1.100 --port 5202
+```
+
+將範例 IP 換成 PC 上手機可到達的 IPv4 位址。防火牆需允許測試網路使用同一個 TCP 與 UDP 連接埠。使用私有網路或受信任的 VPN，配對碼在測試工具啟動時產生，測試協定不加密。
+
+1. 展開 App 首頁的 **網路測速（UDP）**，輸入伺服器 IP 或主機名稱、Port 和 PC 顯示的配對碼。
+2. 選擇**上傳**或**下載**、目標速率（0.1–50 Mbps）、測試時間（1–60 秒）。預設走**行動網路**，連同一個區網做測試時可選**系統預設**。Android 17 使用系統預設網路測區網時，需允許區域網路存取。
+3. 按**開始測試**。結果顯示接收端實際收到的 UDP 負載速率、丟包率與抖動，至少收到兩個不重複封包才能計算抖動。可按**停止測試**，App 離開前景時也會停止。
+
+上傳由 PC 統計接收結果，下載由手機統計。PC 端點一次處理一場，使用本專案的測試協定。用行動網路時，PC 端點必須能透過行動網路到達，家中 Wi‑Fi 的區網 IP 通常只能在同一區網使用。測試流量會占用網路頻寬和行動數據。
 
 ## 專案結構
 
@@ -58,3 +90,4 @@ App 發布至 `gnss/evk01/position`。每筆 JSON 包含 EVK 的 GNSS 定位資�
 - [`app/src/test`](app/src/test) 包含 JVM 單元測試。
 - [`app/src/androidTest`](app/src/androidTest) 包含 Android 儀器測試。
 - [`tools/mqtt_gnss_logger.py`](tools/mqtt_gnss_logger.py) 是 PC 端 MQTT 記錄工具。
+- [`tools/udp_speed_test_server.py`](tools/udp_speed_test_server.py) 是 PC 端 UDP 測速工具。

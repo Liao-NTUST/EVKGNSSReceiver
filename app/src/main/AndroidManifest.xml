@@ -4,6 +4,13 @@
     <!-- 允許 Android App 使用網路傳送 MQTT、連線 NTRIP Caster -->
     <uses-permission
         android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <uses-feature android:name="android.hardware.location" android:required="false" />
 
     <!-- 允許手機作為 USB Host 連接 EVK -->
     <uses-feature
