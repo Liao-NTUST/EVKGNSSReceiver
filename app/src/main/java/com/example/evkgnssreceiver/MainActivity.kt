@@ -12,11 +12,15 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.usb.UsbManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.widget.TextView
@@ -63,7 +67,7 @@ class MainActivity : AppCompatActivity() {
 
     private enum class MqttUiState { IDLE, CONNECTING, CONNECTED, FAILED }
 
-    /** 定位狀態卡片要顯示的內容，由 USB 執行緒產生、主執行緒顯示。 */
+    /** 定位狀態卡片要顯示的內容。 */
     private data class RtkInfo(
         val level: Level,
         val headline: String,
@@ -80,7 +84,13 @@ class MainActivity : AppCompatActivity() {
     private val usbPermissionAction =
         "com.example.evkgnssreceiver.USB_PERMISSION"
 
-    private lateinit var usbManager: UsbManager
+    private val positionLock = Any()
+    private var usePhoneGps = false
+    private val phoneLocationManager by lazy { getSystemService(LocationManager::class.java) }
+    private var phoneGpsListener: LocationListener? = null
+    private var phoneGpsStatus: RtkInfo? = null
+    private var phoneGpsActionText: String? = null
+    private var lastPhoneFixElapsedMs = 0L
 
     private val sensorManager by lazy {
         getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -88,10 +98,15 @@ class MainActivity : AppCompatActivity() {
     private var velocityFusion: AndroidVelocityFusion? = null
     private val cellularMonitor by lazy { CellularSignalMonitor(this) }
     private var cellularPermissionRequested = false
-    private val cellularPermission = registerForActivityResult(
+    private var locationPermissionPending = false
+    private val locationPermission = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        if (activityStarted && reading) cellularMonitor.start()
+        locationPermissionPending = false
+        if (activityStarted) {
+            if (usePhoneGps) startPhoneGps()
+            else if (reading) cellularMonitor.start()
+        }
     }
 
     @Volatile
@@ -170,6 +185,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var metricSatellites: TextView
     private lateinit var metricAccuracy: TextView
     private lateinit var metricCorrectionAge: TextView
+    private lateinit var phoneGpsAction: MaterialButton
 
     private lateinit var usbDot: View
     private lateinit var usbState: TextView
@@ -324,7 +340,7 @@ class MainActivity : AppCompatActivity() {
             context: Context,
             intent: Intent
         ) {
-            if (intent.action != usbPermissionAction) return
+            if (intent.action != usbPermissionAction || usePhoneGps) return
 
             val granted = intent.getBooleanExtra(
                 UsbManager.EXTRA_PERMISSION_GRANTED,
@@ -348,9 +364,8 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
-        usbManager = getSystemService(
-            Context.USB_SERVICE
-        ) as UsbManager
+        usePhoneGps = getPreferences(Context.MODE_PRIVATE).getBoolean("use_phone_gps", false)
+        if (usePhoneGps) latestJson = "等待手機 GPS 定位…"
 
         // 註冊 USB 權限回應
         val filter = IntentFilter(usbPermissionAction)
@@ -381,7 +396,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         activityStarted = true
-        if (reading) startCellularMonitoring()
+        if (usePhoneGps) startPhoneGps()
+        else if (reading) startCellularMonitoring()
         updateMotionTicker()
     }
 
@@ -394,6 +410,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         activityStarted = false
         speedTestPanel.stop()
+        stopPhoneGps()
         cellularMonitor.stop()
         updateMotionTicker()
         sensorManager.unregisterListener(imuListener)
@@ -433,6 +450,20 @@ class MainActivity : AppCompatActivity() {
         metricSatellites = findViewById(R.id.metricSatellites)
         metricAccuracy = findViewById(R.id.metricAccuracy)
         metricCorrectionAge = findViewById(R.id.metricCorrectionAge)
+        phoneGpsAction = findViewById(R.id.phoneGpsAction)
+        phoneGpsAction.setOnClickListener {
+            if (cellularMonitor.hasPermission()) {
+                startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            } else {
+                requestLocationPermission()
+            }
+        }
+        val sourceGroup = findViewById<MaterialButtonToggleGroup>(R.id.positionSourceGroup)
+        sourceGroup.check(if (usePhoneGps) R.id.sourcePhoneGpsButton else R.id.sourceEvkButton)
+        sourceGroup.addOnButtonCheckedListener { _, id, checked ->
+            if (checked) selectPositionSource(id == R.id.sourcePhoneGpsButton)
+        }
+        updatePositionControls()
 
         usbDot = findViewById(R.id.usbDot)
         usbState = findViewById(R.id.usbState)
@@ -546,12 +577,20 @@ class MainActivity : AppCompatActivity() {
 
         if (!::root.isInitialized) return
 
-        // 連接 EVK 時保持螢幕常亮，方便在戶外觀察
-        root.keepScreenOn = reading
+        root.keepScreenOn = reading || phoneGpsListener != null
 
         // ---------- 定位狀態 ----------
         val currentRtk = latestRtk
         val rtk = when {
+            usePhoneGps -> phoneGpsStatus?.let {
+                if (lastPhoneFixElapsedMs > 0 &&
+                    SystemClock.elapsedRealtime() - lastPhoneFixElapsedMs > 5_000
+                ) {
+                    RtkInfo(Level.WARN, "等待手機 GPS 定位", "上一筆定位已超過 5 秒", "—", "—", "—")
+                } else {
+                    it
+                }
+            } ?: RtkInfo(Level.WARN, "等待手機 GPS 定位", "請移至天空開闊處", "—", "—", "—")
             !reading -> RtkInfo(Level.IDLE, "EVK 未連接", "連接 EVK 後開始顯示", "—", "—", "—")
             currentRtk == null -> RtkInfo(Level.WARN, "等待定位資料", "尚未收到 NAV-PVT", "—", "—", "—")
             SystemClock.elapsedRealtime() - lastNavPvtElapsedMs > 3_000 -> currentRtk.copy(
@@ -569,6 +608,8 @@ class MainActivity : AppCompatActivity() {
         metricSatellites.text = rtk.satellites
         metricAccuracy.text = rtk.accuracy
         metricCorrectionAge.text = rtk.correctionAge
+        phoneGpsAction.text = phoneGpsActionText
+        phoneGpsAction.visibility = if (usePhoneGps && phoneGpsActionText != null) View.VISIBLE else View.GONE
 
         // ---------- EVK USB ----------
         setDot(usbDot, usbLevel)
@@ -772,8 +813,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun connectToEvk() {
 
+        if (usePhoneGps) return
+
         if (reading) {
             snack("EVK USB 已經連線")
+            return
+        }
+
+        val usbManager = getSystemService(UsbManager::class.java)
+        if (usbManager == null) {
+            setUsbStatus("未連接", "這台裝置無法連接 USB EVK", Level.BAD)
             return
         }
 
@@ -909,10 +958,144 @@ class MainActivity : AppCompatActivity() {
             cellularMonitor.start()
         } else if (!cellularPermissionRequested) {
             cellularPermissionRequested = true
-            cellularPermission.launch(arrayOf(
-                Manifest.permission.ACCESS_COARSE_LOCATION,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ))
+            requestLocationPermission()
+        }
+    }
+
+    private fun requestLocationPermission() {
+        if (locationPermissionPending) return
+        locationPermissionPending = true
+        locationPermission.launch(arrayOf(
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ))
+    }
+
+    private fun selectPositionSource(phone: Boolean) {
+        synchronized(positionLock) {
+            if (usePhoneGps == phone) return
+            usePhoneGps = phone
+            latestJson = if (phone) "等待手機 GPS 定位…" else "等待 NAV-PVT JSON..."
+        }
+        getPreferences(Context.MODE_PRIVATE).edit().putBoolean("use_phone_gps", phone).apply()
+        updatePositionControls()
+        if (phone) {
+            stopUsbReading()
+            setUsbStatus("未連接", "按「連接 EVK」開始接收定位資料", Level.IDLE)
+            startPhoneGps(askPermission = true)
+        } else {
+            stopPhoneGps()
+            cellularMonitor.stop()
+        }
+        updateMotionTicker()
+        refreshUi()
+    }
+
+    private fun updatePositionControls() {
+        val visibility = if (usePhoneGps) View.GONE else View.VISIBLE
+        for (id in listOf(
+            R.id.evkSatellitesMetric, R.id.evkCorrectionAgeMetric,
+            R.id.evkMotionCard, R.id.evkUsbCard, R.id.evkNtripCard
+        )) {
+            findViewById<View>(id).visibility = visibility
+        }
+    }
+
+    private fun startPhoneGps(askPermission: Boolean = false) {
+        if (!activityStarted || !usePhoneGps || phoneGpsListener != null) return
+        val manager = phoneLocationManager
+        val provider = LocationManager.GPS_PROVIDER
+        if (manager == null || provider !in manager.allProviders) {
+            setPhoneGpsStatus("手機 GPS 無法使用", "這台裝置沒有可用的衛星定位來源")
+            return
+        }
+        if (!cellularMonitor.hasPermission()) {
+            setPhoneGpsStatus("需要精確位置權限", "授權後即可收集手機 GPS 與行動網路訊號", "允許精確位置")
+            if (askPermission) requestLocationPermission()
+            return
+        }
+
+        val startedAtMs = SystemClock.elapsedRealtime()
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                if (phoneGpsListener !== this) return
+                val fixElapsedMs = location.elapsedRealtimeNanos / 1_000_000
+                if (fixElapsedMs < startedAtMs || fixElapsedMs <= lastPhoneFixElapsedMs ||
+                    SystemClock.elapsedRealtime() - fixElapsedMs !in 0L..5_000L
+                ) return
+
+                val fields = phoneGpsPositionFields(
+                    location.latitude,
+                    location.longitude,
+                    if (location.hasAccuracy()) location.accuracy.toDouble() else null,
+                    location.time
+                ) ?: return
+                lastPhoneFixElapsedMs = fixElapsedMs
+                phoneGpsStatus = RtkInfo(
+                    Level.GOOD, "手機 GPS 已定位",
+                    String.format(Locale.US, "%.6f, %.6f", location.latitude, location.longitude),
+                    "—", formatHorizontalAccuracy(fields["horizontal_accuracy_m"] as? Double), "—"
+                )
+                publishPosition(
+                    JSONObject(fields).put("received_at_utc", Instant.now().toString()),
+                    fixElapsedMs,
+                    phoneFix = true
+                )
+            }
+
+            override fun onProviderEnabled(provider: String) {
+                if (phoneGpsListener === this) setPhoneGpsProviderEnabled(true)
+            }
+
+            override fun onProviderDisabled(provider: String) {
+                if (phoneGpsListener === this) setPhoneGpsProviderEnabled(false)
+            }
+
+            @Deprecated("Required for LocationListener on Android 8–10")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+        }
+        phoneGpsListener = listener
+        try {
+            manager.requestLocationUpdates(provider, 1_000L, 0f, listener, Looper.getMainLooper())
+        } catch (_: SecurityException) {
+            phoneGpsListener = null
+            setPhoneGpsStatus("需要精確位置權限", "請允許 App 使用精確位置", "允許精確位置")
+            return
+        }
+        setPhoneGpsProviderEnabled(manager.isProviderEnabled(provider))
+        cellularMonitor.start()
+    }
+
+    private fun setPhoneGpsProviderEnabled(enabled: Boolean) {
+        lastPhoneFixElapsedMs = 0L
+        if (enabled) {
+            setPhoneGpsStatus("等待手機 GPS 定位", "請移至天空開闊處")
+        } else {
+            setPhoneGpsStatus("手機定位已關閉", "開啟手機定位後即可收集座標", "開啟定位設定")
+        }
+    }
+
+    private fun setPhoneGpsStatus(title: String, hint: String, actionText: String? = null) {
+        phoneGpsStatus = RtkInfo(Level.WARN, title, hint, "—", "—", "—")
+        phoneGpsActionText = actionText
+        refreshUi()
+    }
+
+    private fun stopPhoneGps() {
+        val listener = phoneGpsListener ?: return
+        phoneGpsListener = null
+        phoneLocationManager?.removeUpdates(listener)
+        lastPhoneFixElapsedMs = 0L
+        phoneGpsStatus = null
+        phoneGpsActionText = null
+    }
+
+    private fun publishPosition(json: JSONObject, sampleElapsedMs: Long, phoneFix: Boolean) {
+        synchronized(positionLock) {
+            if (usePhoneGps != phoneFix || Thread.currentThread().isInterrupted) return
+            json.put("cellular", cellularMonitor.jsonAt(sampleElapsedMs))
+            latestJson = json.toString(2)
+            mqttPublisher.publishJson(json.toString())
         }
     }
 
@@ -965,16 +1148,7 @@ class MainActivity : AppCompatActivity() {
                         updateMeasuredRate(json.optLong("gps_itow_ms", -1))
                         navPvtCount = parser.validPacketCount
                         json.put("ntrip", ntripJson())
-                        json.put("cellular", cellularMonitor.jsonAt(arrivalNs / 1_000_000))
-
-                        // 保留最新一筆 JSON 供畫面顯示
-                        latestJson = json.toString(2)
-
-                        // 將完整 JSON 發布到 MQTT
-                        // MQTT 未連線時 publishJson 會直接返回
-                        mqttPublisher.publishJson(
-                            json.toString()
-                        )
+                        publishPosition(json, arrivalNs / 1_000_000, phoneFix = false)
                     }
                     // 畫面由 uiTicker 每 0.5 秒刷新，這裡不必每次都切換到主執行緒
                 }
@@ -1162,21 +1336,21 @@ class MainActivity : AppCompatActivity() {
                 Triple(Level.WARN, "3D 定位", "尚未使用修正資料；連線 NTRIP 可提升精度")
         }
 
-        val horizontal = json.optDouble("horizontal_accuracy_m")
-        val accuracy = when {
-            !horizontal.isFinite() -> "—"
-            horizontal < 1.0 -> String.format(Locale.US, "%.1f cm", horizontal * 100)
-            else -> String.format(Locale.US, "%.2f m", horizontal)
-        }
         val correctionAge = if (json.isNull("correction_age_s")) "無"
         else "${json.getString("correction_age_s")} s"
 
         return RtkInfo(
             level, headline, hint,
             satellites = json.optInt("satellites_used").toString(),
-            accuracy = accuracy,
+            accuracy = formatHorizontalAccuracy(json.optDouble("horizontal_accuracy_m")),
             correctionAge = correctionAge
         )
+    }
+
+    private fun formatHorizontalAccuracy(meters: Double?): String = when {
+        meters == null || !meters.isFinite() -> "—"
+        meters < 1.0 -> String.format(Locale.US, "%.1f cm", meters * 100)
+        else -> String.format(Locale.US, "%.2f m", meters)
     }
 
     /** 送出 VALSET，並登記收到 ACK/NAK 時要做的事。 */
@@ -1278,7 +1452,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateMotionTicker() {
 
         uiHandler.removeCallbacks(motionTicker)
-        if (activityStarted && motionExpanded) uiHandler.post(motionTicker)
+        if (activityStarted && motionExpanded && !usePhoneGps) uiHandler.post(motionTicker)
     }
 
     private fun refreshMotion() {

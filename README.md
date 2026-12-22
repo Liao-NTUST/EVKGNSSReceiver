@@ -1,11 +1,11 @@
 # EVK GNSS Receiver
 
-EVK GNSS Receiver 是一個 Android App，用來透過 USB 讀取 u-blox EVK-X20P 的定位資料。它可在手機上顯示 RTK 狀態、速度與行進方向，也可接收 PointPerfect 修正資料並透過 MQTT 將觀測資料送到 PC 記錄。
+EVK GNSS Receiver 是一個 Android App，可使用 u-blox EVK-X20P 或手機內建 GPS 定位，並透過 MQTT 將定位與行動網路訊號送到 PC 記錄。使用 EVK 時，App 也能接收 PointPerfect 修正資料並顯示 RTK 狀態、速度與行進方向。
 
 ## 建置與安裝
 
 - **開發環境**需要 Android Studio 和 Android SDK API 37。專案內附 Gradle Wrapper。
-- **實機**需要支援 USB Host／OTG、搭載 Android 8.0（API 26）以上的手機，以及 EVK-X20P、GNSS 天線與可傳輸資料的 USB 線。
+- **實機**需要搭載 Android 8.0（API 26）以上的手機。EVK 定位需要支援 USB Host／OTG 的手機、EVK-X20P、GNSS 天線及可傳輸資料的 USB 線。手機 GPS 定位需要手機內建衛星定位功能。
 - **RTK 修正**需準備 PointPerfect 的 NTRIP 憑證。若要在 **PC 記錄**，需準備 MQTT broker 和 Python。
 
 用 Android Studio 開啟專案並同步 Gradle，即可執行 `app`。在 Windows PowerShell 的專案根目錄執行下列指令，可建置 Debug APK 並執行單元測試。
@@ -19,12 +19,16 @@ EVK GNSS Receiver 是一個 Android App，用來透過 USB 讀取 u-blox EVK-X20
 ## 連接 EVK
 
 1. 接好 EVK 的 GNSS 天線，將 EVK 接到手機的 USB／OTG 連接埠。
-2. 在首頁按 **連接 EVK**，並允許 App 存取 USB 裝置。EVK 須透過 USB 輸出 `UBX-NAV-PVT` 訊息。
+2. 在首頁選擇 **EVK**，按 **連接 EVK** 並允許 App 存取 USB 裝置。EVK 須透過 USB 輸出 `UBX-NAV-PVT` 訊息。
 3. 查看首頁的定位狀態、衛星數、水平精度與修正資料年齡。展開 **即時速度與方位（GNSS + IMU）** 可查看速度、行進方向與羅盤。
 
 **更新率**可選 1、2、5 或 10 Hz，預設 10 Hz。App 會顯示 EVK 的回覆和依 NAV-PVT 訊息計算的實測頻率。更新率指令只寫入 EVK 的 RAM，App 每次連接 EVK 時會套用已儲存的設定。
 
 如已量到 USB 固定延遲，可在 **延遲補償** 輸入 0–1000 ms，於下次連接 EVK 時生效。不確定時可保留預設 0 ms。
+
+## 使用手機 GPS
+
+在首頁的 **定位來源** 選擇 **手機 GPS**，開啟手機定位並允許 App 存取**精確位置**。取得衛星定位後，首頁會顯示經緯度和估計水平精度。App 在前景收集手機座標，MQTT 已連線時會把座標、精度及最近的行動網路訊號送到 PC。切換到手機 GPS 會中斷 EVK 和 NTRIP。
 
 ## 啟用 PointPerfect NTRIP 修正
 
@@ -45,7 +49,7 @@ python -m pip install "paho-mqtt>=2"
 python tools/mqtt_gnss_logger.py
 ```
 
-App 發布至 `gnss/evk01/position`。每筆 JSON 包含 EVK 的 GNSS 定位資料，以及 `imu`、`fusion`、`ntrip` 和 `cellular` 欄位。執行記錄工具時，可選擇是否略過無效定位。
+兩種來源都發布至 `gnss/evk01/position`。定位記錄含 `latitude_deg`、`longitude_deg`、`horizontal_accuracy_m` 和 `cellular`。手機 GPS 的 `source` 是 `ANDROID_GNSS`，其水平精度是 Android 估計的 68% 信賴半徑（公尺），未提供時為 `null`。EVK 的 `source` 是 `UBX-NAV-PVT`，也包含 `imu`、`fusion` 和 `ntrip`。執行記錄工具時，可選擇是否略過無效定位。
 
 | 輸出檔 | 內容 |
 | --- | --- |
@@ -54,7 +58,7 @@ App 發布至 `gnss/evk01/position`。每筆 JSON 包含 EVK 的 GNSS 定位資�
 
 ### 行動網路訊號熱圖資料
 
-首次連接 EVK 時，支援行動網路的手機會提示授予**精確位置**權限。Android 需要此權限才能提供基地台小區資訊。App 在首頁可見且 EVK 已連接時收集手機的訊號，經緯度仍來自 EVK。
+Android 需要**精確位置**權限才能提供基地台小區資訊。App 在首頁可見、EVK 已連接或手機 GPS 已啟用時收集行動網路訊號，並附在所選來源的定位紀錄上。
 
 每筆 GNSS JSON 的 `cellular` 陣列可同時包含 LTE 與 NR 服務小區。手機未回報的欄位為 `null`。若未授權、沒有可用小區或資料已超過 5 秒，陣列可能是 `[]`。
 
@@ -64,7 +68,7 @@ App 發布至 `gnss/evk01/position`。每筆 JSON 包含 EVK 的 GNSS 定位資�
 | `pci`、`cell_id`、`channel_number` | 實體小區識別碼、小區 ID 和頻道編號（LTE 的 EARFCN 或 NR 的 NR-ARFCN）。 |
 | LTE 指標 | `rsrp_dbm`、`rsrq_db`、`rssi_dbm`、`rssnr_db`。 |
 | 5G NR 指標 | `ss_rsrp_dbm`、`ss_rsrq_db`、`ss_sinr_db`。 |
-| `elapsed_realtime_ms`、`age_ms` | 數據機回報的時間（手機開機後毫秒），以及回報距離 App 收到 GNSS 封包的時間差（毫秒）。 |
+| `elapsed_realtime_ms`、`age_ms` | 數據機回報的時間（手機開機後毫秒），以及回報距離定位樣本的時間差（毫秒）。EVK 以 App 收到封包的時間對照，手機 GPS 以定位時間對照。 |
 
 在 PC 讀取 `gnss_positions.jsonl` 時，取有有效 `latitude_deg`、`longitude_deg` 的列，再依 `rat` 選用同一個訊號指標。GNSS 更新可能比數據機快。同一次記錄中，同一小區、相同 `elapsed_realtime_ms` 的多筆資料可以保留 `age_ms` 最小的一筆，避免同一個訊號讀值被重複計入熱圖。手機型號、數據機及連線模式會影響回報欄位與頻率。
 

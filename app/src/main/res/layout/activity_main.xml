@@ -52,8 +52,36 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="定位狀態"
+                        android:text="定位來源"
                         android:textAppearance="?attr/textAppearanceLabelLarge" />
+
+                    <com.google.android.material.button.MaterialButtonToggleGroup
+                        android:id="@+id/positionSourceGroup"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:saveEnabled="false"
+                        app:selectionRequired="true"
+                        app:singleSelection="true">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/sourceEvkButton"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:saveEnabled="false"
+                            android:text="EVK" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/sourcePhoneGpsButton"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:saveEnabled="false"
+                            android:text="手機 GPS" />
+                    </com.google.android.material.button.MaterialButtonToggleGroup>
 
                     <TextView
                         android:id="@+id/rtkHeadline"
@@ -72,6 +100,14 @@
                         android:text="連接 EVK 後開始顯示"
                         android:textAppearance="?attr/textAppearanceBodyMedium" />
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/phoneGpsAction"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:visibility="gone" />
+
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -80,6 +116,7 @@
                         android:orientation="horizontal">
 
                         <LinearLayout
+                            android:id="@+id/evkSatellitesMetric"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
@@ -120,6 +157,7 @@
                         </LinearLayout>
 
                         <LinearLayout
+                            android:id="@+id/evkCorrectionAgeMetric"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
@@ -145,6 +183,7 @@
             <!-- ==================== 即時速度與方位（預設收合） ==================== -->
 
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/evkMotionCard"
                 style="@style/Widget.Material3.CardView.Filled"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -265,6 +304,7 @@
             <!-- ==================== 1. EVK USB ==================== -->
 
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/evkUsbCard"
                 style="@style/Widget.Material3.CardView.Filled"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -429,6 +469,7 @@
             <!-- ==================== 3. NTRIP ==================== -->
 
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/evkNtripCard"
                 style="@style/Widget.Material3.CardView.Filled"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

@@ -12,10 +12,10 @@
 
     <uses-feature android:name="android.hardware.location" android:required="false" />
 
-    <!-- 允許手機作為 USB Host 連接 EVK -->
+    <!-- USB Host 只有 EVK 定位模式需要 -->
     <uses-feature
         android:name="android.hardware.usb.host"
-        android:required="true" />
+        android:required="false" />
 
     <application
         android:allowBackup="true"
