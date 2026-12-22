@@ -3,4 +3,8 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="mqtt_settings.xml" />
     <exclude domain="sharedpref" path="ntrip_settings.xml" />
+    <exclude domain="database" path="local_measurements.db" />
+    <exclude domain="database" path="local_measurements.db-journal" />
+    <exclude domain="database" path="local_measurements.db-wal" />
+    <exclude domain="database" path="local_measurements.db-shm" />
 </full-backup-content>

@@ -2,6 +2,23 @@ package com.example.evkgnssreceiver
 
 import java.time.Instant
 
+internal data class PhoneGpsSample(
+    val elapsedMs: Long,
+    val position: Map<String, Any?>
+) {
+    fun fieldsAt(evkArrivalMs: Long): Map<String, Any?>? {
+        val ageMs = evkArrivalMs - elapsedMs
+        if (ageMs !in 0L..5_000L) return null
+        return mapOf(
+            "latitude_deg" to position["latitude_deg"],
+            "longitude_deg" to position["longitude_deg"],
+            "horizontal_accuracy_m" to position["horizontal_accuracy_m"],
+            "gnss_time_utc" to position["gnss_time_utc"],
+            "age_ms" to ageMs
+        )
+    }
+}
+
 internal fun phoneGpsPositionFields(
     latitudeDeg: Double,
     longitudeDeg: Double,

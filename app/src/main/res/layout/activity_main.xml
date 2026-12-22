@@ -466,6 +466,8 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
+            <include layout="@layout/view_local_measurements" />
+
             <!-- ==================== 3. NTRIP ==================== -->
 
             <com.google.android.material.card.MaterialCardView

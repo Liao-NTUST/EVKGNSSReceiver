@@ -7,6 +7,7 @@ import com.hivemq.client.mqtt.datatypes.MqttQos
 import com.hivemq.client.mqtt.mqtt3.Mqtt3AsyncClient
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -20,8 +21,6 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * 3. 統計 MQTT 發布成功與失敗次數
  *
- * 注意：
- * 目前沒有實作斷線暫存與補傳功能。
  */
 class MqttPublisher {
 
@@ -142,17 +141,17 @@ class MqttPublisher {
     // 2. 發布 GNSS JSON
     // --------------------------------------------------
 
-    fun publishJson(json: String) {
+    fun publishJson(json: String): CompletableFuture<Boolean> {
 
-        val current = client ?: return
+        val current = client ?: return CompletableFuture.completedFuture(false)
 
         // 尚未連線就不發送
         if (!connected || !current.state.isConnected) {
-            return
+            return CompletableFuture.completedFuture(false)
         }
 
         // 發布 JSON
-        current.publishWith()
+        return current.publishWith()
 
             // 指定 Topic
             .topic(topic)
@@ -169,7 +168,7 @@ class MqttPublisher {
             )
 
             .send()
-            .whenComplete { _, error ->
+            .handle { _, error ->
 
                 if (error == null) {
 
@@ -188,6 +187,7 @@ class MqttPublisher {
                         error
                     )
                 }
+                error == null
             }
     }
 

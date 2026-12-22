@@ -54,7 +54,15 @@ python tools/mqtt_gnss_logger.py
 | 輸出檔 | 內容 |
 | --- | --- |
 | `tools/gnss_data/gnss_positions.jsonl` | 逐筆附加保留的訊息，每行一筆 JSON。 |
-| `tools/gnss_data/latest_position.json` | 最近一筆寫入的訊息。 |
+| `tools/gnss_data/latest_position.json` | 最近一筆保留的定位訊息。 |
+
+### 本機記錄與手動補傳
+
+1. 在首頁打開 **只存手機**，設定 **一起收錄手機 GPS**，再按 **開始記錄**。記錄在 App 前景執行，資料存在手機的 App 專用資料庫。
+2. **EVK 模式**會儲存 EVK 的原始定位時間、經緯度、精度、RTK 狀態、修正資料年齡、NTRIP 狀態與最近的 4G／5G 讀值。打開手機 GPS 開關時，同一筆資料的 `phone_gps` 另存手機的經緯度、水平精度、定位時間及與 EVK 封包接收時間的差值 `age_ms`。App 配對 5 秒內的手機定位，等待手機定位期間 `phone_gps` 為 `null`。**手機 GPS 模式**關閉手機 GPS 收錄時，App 每 2 秒記一筆 `source: ANDROID_CELLULAR` 的訊號和量測時間。讀取行動訊號仍需精確位置權限。
+3. 按 **停止記錄**。開啟新版 PC 記錄工具並確認已訂閱，然後讓 App 連上 MQTT，再按 **補傳 MQTT**。App 保留原始時間和每筆固定的 `record_id`，等 broker 確認後才更新補傳進度。連線中斷時，重新連上後再按補傳即可接續。
+
+純訊號資料會寫入 PC 的 JSONL。新版 PC 工具以 `record_id` 避免 MQTT 重送時重複寫入，重新開啟工具後也會沿用歷史檔中的 ID。
 
 ### 行動網路訊號熱圖資料
 

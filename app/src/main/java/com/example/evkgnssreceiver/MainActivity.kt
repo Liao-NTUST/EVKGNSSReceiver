@@ -52,6 +52,7 @@ import kotlin.math.hypot
 class MainActivity : AppCompatActivity() {
 
     private lateinit var speedTestPanel: SpeedTestPanel
+    private lateinit var localMeasurements: LocalMeasurementPanel
 
     // --------------------------------------------------
     // 0. 畫面狀態
@@ -92,6 +93,9 @@ class MainActivity : AppCompatActivity() {
     private var phoneGpsActionText: String? = null
     private var lastPhoneFixElapsedMs = 0L
 
+    @Volatile
+    private var latestPhoneGpsSample: PhoneGpsSample? = null
+
     private val sensorManager by lazy {
         getSystemService(Context.SENSOR_SERVICE) as SensorManager
     }
@@ -103,10 +107,7 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         locationPermissionPending = false
-        if (activityStarted) {
-            if (usePhoneGps) startPhoneGps()
-            else if (reading) cellularMonitor.start()
-        }
+        if (activityStarted) syncLocalRecordingSources()
     }
 
     @Volatile
@@ -396,8 +397,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         activityStarted = true
-        if (usePhoneGps) startPhoneGps()
-        else if (reading) startCellularMonitoring()
+        localMeasurements.setForeground(true)
         updateMotionTicker()
     }
 
@@ -409,9 +409,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         activityStarted = false
+        localMeasurements.setForeground(false)
         speedTestPanel.stop()
-        stopPhoneGps()
-        cellularMonitor.stop()
         updateMotionTicker()
         sensorManager.unregisterListener(imuListener)
         latestAcceleration = null
@@ -428,6 +427,7 @@ class MainActivity : AppCompatActivity() {
         mqttPublisher.disconnect()
 
         stopUsbReading()
+        localMeasurements.close()
 
         unregisterReceiver(permissionReceiver)
 
@@ -443,6 +443,9 @@ class MainActivity : AppCompatActivity() {
         root = findViewById(R.id.root)
         applySystemBarInsets(root)
         speedTestPanel = SpeedTestPanel(this)
+        localMeasurements = LocalMeasurementPanel(
+            this, mqttPublisher, cellularMonitor, usePhoneGps, ::syncLocalRecordingSources
+        ) { latestJson = it }
 
         rtkCard = findViewById(R.id.rtkCard)
         rtkHeadline = findViewById(R.id.rtkHeadline)
@@ -577,7 +580,7 @@ class MainActivity : AppCompatActivity() {
 
         if (!::root.isInitialized) return
 
-        root.keepScreenOn = reading || phoneGpsListener != null
+        root.keepScreenOn = reading || phoneGpsListener != null || localMeasurements.isRecording
 
         // ---------- 定位狀態 ----------
         val currentRtk = latestRtk
@@ -657,6 +660,7 @@ class MainActivity : AppCompatActivity() {
             MqttUiState.CONNECTING, MqttUiState.CONNECTED -> "中斷"
             else -> "連線"
         }
+        localMeasurements.refresh()
 
         // ---------- NTRIP ----------
         val ntripLevel = when (ntripState) {
@@ -962,6 +966,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun syncCellularMonitoring() {
+        if (activityStarted && (reading || phoneGpsListener != null || localMeasurements.samplesWithoutPosition)) {
+            startCellularMonitoring()
+        } else {
+            cellularMonitor.stop()
+        }
+    }
+
+    private fun syncLocalRecordingSources() {
+        val pairPhoneGps = localMeasurements.samplesSupplementalPhoneGps
+        if (activityStarted && (usePhoneGps || pairPhoneGps)) {
+            if (pairPhoneGps && !cellularMonitor.hasPermission() && !cellularPermissionRequested) {
+                cellularPermissionRequested = true
+                requestLocationPermission()
+            }
+            startPhoneGps()
+        } else {
+            stopPhoneGps()
+        }
+        syncCellularMonitoring()
+    }
+
     private fun requestLocationPermission() {
         if (locationPermissionPending) return
         locationPermissionPending = true
@@ -979,14 +1005,13 @@ class MainActivity : AppCompatActivity() {
         }
         getPreferences(Context.MODE_PRIVATE).edit().putBoolean("use_phone_gps", phone).apply()
         updatePositionControls()
+        stopPhoneGps()
         if (phone) {
             stopUsbReading()
             setUsbStatus("未連接", "按「連接 EVK」開始接收定位資料", Level.IDLE)
-            startPhoneGps(askPermission = true)
-        } else {
-            stopPhoneGps()
-            cellularMonitor.stop()
         }
+        localMeasurements.setPositionSource(phone)
+        if (phone) startPhoneGps(askPermission = true)
         updateMotionTicker()
         refreshUi()
     }
@@ -1002,7 +1027,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startPhoneGps(askPermission: Boolean = false) {
-        if (!activityStarted || !usePhoneGps || phoneGpsListener != null) return
+        if (!activityStarted || phoneGpsListener != null) return
         val manager = phoneLocationManager
         val provider = LocationManager.GPS_PROVIDER
         if (manager == null || provider !in manager.allProviders) {
@@ -1031,6 +1056,9 @@ class MainActivity : AppCompatActivity() {
                     location.time
                 ) ?: return
                 lastPhoneFixElapsedMs = fixElapsedMs
+                latestPhoneGpsSample = PhoneGpsSample(fixElapsedMs, fields)
+                if (!usePhoneGps) return
+
                 phoneGpsStatus = RtkInfo(
                     Level.GOOD, "手機 GPS 已定位",
                     String.format(Locale.US, "%.6f, %.6f", location.latitude, location.longitude),
@@ -1068,6 +1096,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setPhoneGpsProviderEnabled(enabled: Boolean) {
         lastPhoneFixElapsedMs = 0L
+        latestPhoneGpsSample = null
         if (enabled) {
             setPhoneGpsStatus("等待手機 GPS 定位", "請移至天空開闊處")
         } else {
@@ -1082,6 +1111,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopPhoneGps() {
+        latestPhoneGpsSample = null
         val listener = phoneGpsListener ?: return
         phoneGpsListener = null
         phoneLocationManager?.removeUpdates(listener)
@@ -1094,6 +1124,7 @@ class MainActivity : AppCompatActivity() {
         synchronized(positionLock) {
             if (usePhoneGps != phoneFix || Thread.currentThread().isInterrupted) return
             json.put("cellular", cellularMonitor.jsonAt(sampleElapsedMs))
+            if (localMeasurements.recordPosition(json, phoneFix, sampleElapsedMs, latestPhoneGpsSample)) return
             latestJson = json.toString(2)
             mqttPublisher.publishJson(json.toString())
         }
@@ -1171,7 +1202,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (velocityFusion === fusion) {
                         reading = false
-                        cellularMonitor.stop()
+                        syncCellularMonitoring()
                         serialPort = null
                         readThread = null
                         velocityFusion = null
@@ -1570,7 +1601,7 @@ class MainActivity : AppCompatActivity() {
         disconnectNtrip("EVK USB 已中斷，NTRIP 自動停止以節省額度")
 
         reading = false
-        cellularMonitor.stop()
+        syncCellularMonitoring()
         velocityFusion = null
 
         readThread?.interrupt()

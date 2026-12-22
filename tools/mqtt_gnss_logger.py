@@ -76,6 +76,7 @@ invalid_json_count = 0
 
 # 實際成功儲存的資料
 saved_count = 0
+saved_record_ids = set()
 
 # 實際 MQTT 連線資訊
 broker_host = DEFAULT_BROKER_HOST
@@ -312,6 +313,22 @@ def is_valid_gnss_position(data):
     return True
 
 
+def load_saved_record_ids():
+    ids = set()
+    try:
+        with HISTORY_PATH.open(encoding="utf-8", errors="replace") as file:
+            for line in file:
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(data, dict) and isinstance(data.get("record_id"), str):
+                    ids.add(data["record_id"])
+    except FileNotFoundError:
+        pass
+    return ids
+
+
 # ============================================================
 # 8. MQTT 連線成功
 # ============================================================
@@ -444,7 +461,7 @@ def on_message(
     2. 檢查 fix_ok 與經緯度
     3. 依啟動時的設定決定是否略過無效定位
     4. 將保留的訊息寫入 JSONL
-    5. 更新 latest_position.json
+    5. 定位訊息更新 latest_position.json
     """
 
     global received_count
@@ -487,9 +504,20 @@ def on_message(
     # Step 2：檢查 GNSS 定位是否有效
     # --------------------------------------------------------
 
+    record_id = data.get("record_id")
+    if not isinstance(record_id, str) or not record_id:
+        record_id = None
+    if record_id in saved_record_ids:
+        return
+
+    cellular_only = (
+        data.get("source") == "ANDROID_CELLULAR"
+        and isinstance(data.get("received_at_utc"), str)
+        and isinstance(data.get("cellular"), list)
+    )
     if is_valid_gnss_position(data):
         valid_count += 1
-    elif userdata:
+    elif userdata and not cellular_only:
 
         # 沒有有效 Fix，不儲存這筆資料
         skipped_count += 1
@@ -532,31 +560,20 @@ def on_message(
 
             file.flush()
 
+        if record_id is not None:
+            saved_record_ids.add(record_id)
+        saved_count += 1
+
         # ----------------------------------------------------
         # Step 4：更新最新一筆已儲存的訊息
         # ----------------------------------------------------
 
-        temp_path = LATEST_PATH.with_suffix(".json.tmp")
-
-        with temp_path.open(
-            "w",
-            encoding="utf-8"
-        ) as file:
-
-            json.dump(
-                data,
-                file,
-                ensure_ascii=False,
-                indent=2
-            )
-
-            file.write("\n")
-
-        # 用完整的新檔取代舊檔
-        os.replace(temp_path, LATEST_PATH)
-
-        # 成功完成兩個檔案的更新
-        saved_count += 1
+        if not cellular_only:
+            temp_path = LATEST_PATH.with_suffix(".json.tmp")
+            with temp_path.open("w", encoding="utf-8") as file:
+                json.dump(data, file, ensure_ascii=False, indent=2)
+                file.write("\n")
+            os.replace(temp_path, LATEST_PATH)
 
         # ----------------------------------------------------
         # Step 5：顯示成功儲存的資料
@@ -604,11 +621,13 @@ def main():
 
     global broker_host
     global broker_port
+    global saved_record_ids
 
     OUTPUT_DIR.mkdir(
         parents=True,
         exist_ok=True
     )
+    saved_record_ids = load_saved_record_ids()
 
     print("\n=== EVK GNSS MQTT 資料儲存 ===\n")
 
@@ -624,7 +643,7 @@ def main():
     print(f"最新檔：{LATEST_PATH}")
 
     if skip_invalid:
-        print("\n儲存模式：只儲存 fix_ok 為 True 且經緯度有效的訊息。")
+        print("\n儲存模式：保留有效定位及純行動訊號記錄。")
     else:
         print("\n儲存模式：儲存所有 JSON 物件，包含無效定位及其 IMU 資料。")
 

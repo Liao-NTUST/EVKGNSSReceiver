@@ -22,4 +22,23 @@ class PhoneGpsPositionTest {
         assertNull(phoneGpsPositionFields(Double.NaN, 121.541, 4.75, 1_700_000_000_000))
         assertNull(phoneGpsPositionFields(25.013, 181.0, 4.75, 1_700_000_000_000))
     }
+
+    @Test
+    fun phoneFixKeepsItsOwnCoordinatesTimeAndAgeWhenPairedWithEvk() {
+        val fieldValues = requireNotNull(phoneGpsPositionFields(25.013, 121.541, 4.75, 1_700_000_000_000))
+        val phone = PhoneGpsSample(10_000, fieldValues)
+
+        assertEquals(
+            mapOf(
+                "latitude_deg" to 25.013,
+                "longitude_deg" to 121.541,
+                "horizontal_accuracy_m" to 4.75,
+                "gnss_time_utc" to "2023-11-14T22:13:20Z",
+                "age_ms" to 1_500L
+            ),
+            phone.fieldsAt(11_500)
+        )
+        assertNull(phone.fieldsAt(9_999))
+        assertNull(phone.fieldsAt(15_001))
+    }
 }

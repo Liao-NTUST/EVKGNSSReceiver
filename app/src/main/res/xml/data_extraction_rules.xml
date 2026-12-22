@@ -4,9 +4,17 @@
     <cloud-backup>
         <exclude domain="sharedpref" path="mqtt_settings.xml" />
         <exclude domain="sharedpref" path="ntrip_settings.xml" />
+        <exclude domain="database" path="local_measurements.db" />
+        <exclude domain="database" path="local_measurements.db-journal" />
+        <exclude domain="database" path="local_measurements.db-wal" />
+        <exclude domain="database" path="local_measurements.db-shm" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="mqtt_settings.xml" />
         <exclude domain="sharedpref" path="ntrip_settings.xml" />
+        <exclude domain="database" path="local_measurements.db" />
+        <exclude domain="database" path="local_measurements.db-journal" />
+        <exclude domain="database" path="local_measurements.db-wal" />
+        <exclude domain="database" path="local_measurements.db-shm" />
     </device-transfer>
 </data-extraction-rules>
