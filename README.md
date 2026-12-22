@@ -2,6 +2,14 @@
 
 EVK GNSS Receiver 是一個 Android App，可使用 u-blox EVK-X20P 或手機內建 GPS 定位，並透過 MQTT 將定位與行動網路訊號送到 PC 記錄。使用 EVK 時，App 也能接收 PointPerfect 修正資料並顯示 RTK 狀態、速度與行進方向。
 
+## App 實際畫面
+
+以下是 Debug 版 App 在 Android 模擬器上的實際截圖。MQTT 位址與手機 GPS 座標為測試資料。
+
+| EVK 模式 | 本機記錄與補傳 | 手機 GPS 模式 |
+| --- | --- | --- |
+| <img src="docs/screenshots/evk-home.png" alt="EVK 模式首頁，顯示定位來源切換、EVK USB 與 MQTT 連線" width="240"> | <img src="docs/screenshots/evk-local-recording.png" alt="本機記錄面板，包含只存手機、一起收錄手機 GPS、開始記錄和補傳 MQTT" width="240"> | <img src="docs/screenshots/phone-gps.png" alt="手機 GPS 模式首頁，顯示定位成功、經緯度與水平精度" width="240"> |
+
 ## 建置與安裝
 
 - **開發環境**需要 Android Studio 和 Android SDK API 37。專案內附 Gradle Wrapper。
