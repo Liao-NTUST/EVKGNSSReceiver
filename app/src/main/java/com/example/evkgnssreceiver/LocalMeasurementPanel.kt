@@ -9,6 +9,7 @@ import android.util.Log
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import org.json.JSONObject
 import java.time.Instant
@@ -19,7 +20,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 internal class LocalMeasurementPanel(
-    activity: AppCompatActivity,
+    private val activity: AppCompatActivity,
     private val mqtt: MqttPublisher,
     private val cellular: CellularSignalMonitor,
     initiallyUsingPhoneGps: Boolean,
@@ -37,6 +38,8 @@ internal class LocalMeasurementPanel(
     private val gpsHint = activity.findViewById<TextView>(R.id.localGpsHint)
     private val recordButton = activity.findViewById<MaterialButton>(R.id.localRecordButton)
     private val uploadButton = activity.findViewById<MaterialButton>(R.id.localUploadButton)
+    private val clearSentButton = activity.findViewById<MaterialButton>(R.id.localClearSentButton)
+    private val clearAllButton = activity.findViewById<MaterialButton>(R.id.localClearAllButton)
     private val status = activity.findViewById<TextView>(R.id.localMeasurementStatus)
 
     @Volatile
@@ -57,13 +60,19 @@ internal class LocalMeasurementPanel(
     private var uploading = false
 
     @Volatile
+    private var clearing = false
+
+    @Volatile
     private var counts: LocalMeasurementStore.Counts? = null
 
     @Volatile
     private var storageFailed = false
 
     @Volatile
-    private var uploadStatus = ""
+    private var operationStatus = ""
+
+    private val isBusy: Boolean
+        get() = uploading || clearing
 
     val isRecording: Boolean
         get() = mode == Mode.RECORDING
@@ -100,13 +109,15 @@ internal class LocalMeasurementPanel(
         recordButton.setOnClickListener {
             if (isRecording) {
                 setMode(Mode.LOCAL_IDLE)
-            } else if (mode == Mode.LOCAL_IDLE && !uploading) {
+            } else if (mode == Mode.LOCAL_IDLE && !isBusy) {
                 storageFailed = false
-                uploadStatus = ""
+                operationStatus = ""
                 setMode(Mode.RECORDING)
             }
         }
         uploadButton.setOnClickListener { startReplay() }
+        clearSentButton.setOnClickListener { confirmClear(MeasurementClearScope.ACKNOWLEDGED) }
+        clearAllButton.setOnClickListener { confirmClear(MeasurementClearScope.ALL) }
         io.execute {
             try {
                 counts = store.counts()
@@ -201,14 +212,14 @@ internal class LocalMeasurementPanel(
     }
 
     private fun startReplay() {
-        if (closed || isRecording || uploading || counts?.pending == 0L) return
+        if (closed || isRecording || isBusy || counts?.pending == 0L) return
         if (!mqtt.isConnected()) {
-            uploadStatus = "請先連線 MQTT，再按補傳。"
+            operationStatus = "請先連線 MQTT，再按補傳。"
             refresh()
             return
         }
         uploading = true
-        uploadStatus = ""
+        operationStatus = ""
         refresh()
         io.execute {
             try {
@@ -220,12 +231,68 @@ internal class LocalMeasurementPanel(
                         counts?.let { counts = it.copy(pending = it.pending - 1, sent = it.sent + 1) }
                     }
                 )
-                uploadStatus = if (complete) "本機待補傳資料已送出。"
+                operationStatus = if (complete) "本機待補傳資料已送出。"
                 else "補傳中斷，待補傳資料已保留。"
             } catch (error: SQLiteException) {
                 reportStorageError(error)
             } finally {
                 uploading = false
+            }
+        }
+    }
+
+    private fun canClear(scope: MeasurementClearScope): Boolean {
+        val snapshot = counts ?: return false
+        if (closed || isRecording || isBusy) return false
+        return when (scope) {
+            MeasurementClearScope.ACKNOWLEDGED -> snapshot.sent > 0
+            MeasurementClearScope.ALL -> snapshot.sent + snapshot.pending > 0
+        }
+    }
+
+    private fun confirmClear(scope: MeasurementClearScope) {
+        if (!canClear(scope)) return
+        val clearingAll = scope == MeasurementClearScope.ALL
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(if (clearingAll) "清除全部本機資料？" else "清除已補傳資料？")
+            .setMessage(
+                if (clearingAll) {
+                    "手機上的所有本機記錄都會刪除，包含尚未補傳的資料。清除後，未補傳的記錄將無法再送出。"
+                } else {
+                    "會刪除手機上已收到 MQTT 確認的記錄，待補傳的資料會保留。"
+                }
+            )
+            .setNegativeButton("取消", null)
+            .setPositiveButton(if (clearingAll) "清除全部" else "清除已補傳") { _, _ ->
+                clearLocalMeasurements(scope)
+            }
+            .show()
+    }
+
+    private fun clearLocalMeasurements(scope: MeasurementClearScope) {
+        if (!canClear(scope)) return
+        clearing = true
+        operationStatus = ""
+        refresh()
+        io.execute {
+            try {
+                val removed = store.clear(scope)
+                counts = store.counts()
+                storageFailed = false
+                operationStatus = "已清除 $removed 筆本機資料。"
+                if (removed > 0) {
+                    try {
+                        store.compact()
+                    } catch (error: SQLiteException) {
+                        Log.w("EVK_LOCAL", "Could not compact the local measurement database", error)
+                        operationStatus = "已清除 $removed 筆，釋出的資料庫空間會留供後續記錄使用。"
+                    }
+                }
+            } catch (error: SQLiteException) {
+                Log.e("EVK_LOCAL", "Could not clear local measurements", error)
+                operationStatus = "清除本機資料失敗，請稍後重試。"
+            } finally {
+                clearing = false
             }
         }
     }
@@ -247,18 +314,21 @@ internal class LocalMeasurementPanel(
     }
 
     fun refresh() {
-        localOnly.isEnabled = !isRecording && !uploading
-        includeGps.isEnabled = mode != Mode.LIVE
-        recordButton.isEnabled = mode != Mode.LIVE && !uploading
+        localOnly.isEnabled = !isRecording && !isBusy
+        includeGps.isEnabled = mode != Mode.LIVE && !clearing
+        recordButton.isEnabled = mode != Mode.LIVE && !isBusy
         recordButton.text = if (isRecording) "停止記錄" else "開始記錄"
-        uploadButton.isEnabled = !isRecording && !uploading && (counts?.pending ?: 0) > 0
+        uploadButton.isEnabled = !isRecording && !isBusy && (counts?.pending ?: 0) > 0
         uploadButton.text = if (uploading) "補傳中…" else "補傳 MQTT"
+        clearSentButton.isEnabled = canClear(MeasurementClearScope.ACKNOWLEDGED)
+        clearAllButton.isEnabled = canClear(MeasurementClearScope.ALL)
         val message = when {
+            clearing -> "正在清除本機資料…"
             storageFailed -> "本機資料庫寫入失敗，請檢查儲存空間。"
             uploading -> "正在補傳，等待 MQTT 確認。"
             samplesWithoutPosition -> "記錄中，每 2 秒收錄一次訊號。"
             isRecording -> "記錄中，收錄所選來源的定位與訊號。"
-            uploadStatus.isNotEmpty() -> uploadStatus
+            operationStatus.isNotEmpty() -> operationStatus
             mode == Mode.LIVE -> "即時回傳模式"
             else -> "只存手機，等待開始記錄。"
         }

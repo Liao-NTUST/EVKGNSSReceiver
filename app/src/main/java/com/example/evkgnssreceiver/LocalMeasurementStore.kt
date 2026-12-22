@@ -7,6 +7,8 @@ import android.database.sqlite.SQLiteOpenHelper
 
 internal data class PendingMeasurement(val id: Long, val payload: String)
 
+internal enum class MeasurementClearScope { ACKNOWLEDGED, ALL }
+
 internal fun replayMeasurements(
     next: () -> PendingMeasurement?,
     publish: (String) -> Boolean,
@@ -19,8 +21,11 @@ internal fun replayMeasurements(
     }
 }
 
-internal class LocalMeasurementStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "local_measurements.db", null, 1
+internal class LocalMeasurementStore(
+    context: Context,
+    databaseName: String = "local_measurements.db"
+) : SQLiteOpenHelper(
+    context.applicationContext, databaseName, null, 1
 ) {
     data class Counts(val pending: Long, val sent: Long)
 
@@ -63,6 +68,18 @@ internal class LocalMeasurementStore(context: Context) : SQLiteOpenHelper(
             "id = ? AND sent = 0",
             arrayOf(id.toString())
         )
+    }
+
+    fun clear(scope: MeasurementClearScope): Int {
+        val selection = when (scope) {
+            MeasurementClearScope.ACKNOWLEDGED -> "sent = 1"
+            MeasurementClearScope.ALL -> null
+        }
+        return writableDatabase.delete("measurements", selection, null)
+    }
+
+    fun compact() {
+        writableDatabase.execSQL("VACUUM")
     }
 
     fun counts(): Counts = readableDatabase.rawQuery(
